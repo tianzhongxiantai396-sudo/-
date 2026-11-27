@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#6bb845">
+<title>オジモン・リメイク</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#6bb845;
+ font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#1e2b1a}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;top:0;left:0;right:0;z-index:6;display:flex;gap:6px;align-items:center;
+ padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;
+ background:linear-gradient(#0007,#0000);color:#fff;font-size:13px;font-weight:700;
+ text-shadow:0 1px 3px #0006}
+#hud .box{background:#0005;border-radius:10px;padding:5px 9px;backdrop-filter:blur(4px)}
+#hud .grow{flex:1}
+#nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;justify-content:center;
+ padding:10px 12px calc(env(safe-area-inset-bottom,0px) + 10px);
+ background:linear-gradient(#0000,#0006)}
+#nav button{flex:1;max-width:110px;border:0;border-radius:14px;padding:12px 0;font-size:12px;font-weight:700;
+ background:#ffffffee;color:#23301f;box-shadow:0 3px 0 #0003}
+#nav button:active{transform:translateY(2px);box-shadow:none}
+.panel{position:fixed;inset:0;z-index:9;background:#f7f4e8;overflow-y:auto;display:none;
+ padding:calc(env(safe-area-inset-top,0px) + 14px) 14px calc(env(safe-area-inset-bottom,0px) + 20px);
+ -webkit-overflow-scrolling:touch}
+.panel.on{display:block}
+.panel h2{margin:0 0 4px;font-size:17px}
+.panel .sub{font-size:12px;color:#6b7a60;margin:0 0 14px}
+.panel .close{position:sticky;top:0;float:right;border:0;border-radius:50%;width:34px;height:34px;
+ font-size:16px;background:#e3dfcd;color:#3a4634}
+.row{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;
+ box-shadow:0 1px 0 #00000010}
+.row .t{flex:1;font-size:13px;font-weight:700}
+.row .d{font-size:11px;color:#6b7a60;font-weight:400}
+.row button{border:0;border-radius:10px;background:#4f8f38;color:#fff;font-weight:700;font-size:12px;padding:9px 12px}
+.row button:disabled{background:#b9c4b0}
+#zukan{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.zcell{aspect-ratio:1;background:#fff;border-radius:12px;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;font-size:10px;color:#4a5a40;box-shadow:0 1px 0 #00000010;overflow:hidden}
+.zcell.lock{background:#e6e2d2;color:#a9a493;font-size:18px}
+.zcell canvas{width:100%;height:auto}
+#officeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.wcell{aspect-ratio:1;background:#fff;border-radius:10px;display:flex;align-items:center;justify-content:center;
+ font-size:9px;color:#6b7a60;box-shadow:0 1px 0 #00000010}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);transform:translateX(-50%) translateY(14px);
+ background:#1e2b1acc;color:#fff;padding:9px 16px;border-radius:20px;font-size:12px;font-weight:700;
+ opacity:0;transition:.22s;pointer-events:none;z-index:20;white-space:nowrap}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+
+<div id="hud">
+  <div class="box" id="hCoin">💰 0</div>
+  <div class="box" id="hRate">📈 0/秒</div>
+  <div class="grow"></div>
+  <div class="box" id="hLv">🏙 Lv.1</div>
+</div>
+
+<div id="nav">
+  <button id="bZukan">図鑑</button>
+  <button id="bTown">タウン</button>
+  <button id="bOffice">オフィス</button>
+</div>
+
+<div class="panel" id="pZukan"><button class="close" data-c>✕</button>
+  <h2>オジモン図鑑</h2><p class="sub" id="zCount"></p><div id="zukan"></div></div>
+
+<div class="panel" id="pTown"><button class="close" data-c>✕</button>
+  <h2>タウン開発</h2><p class="sub">設備を強化すると草原・オフィスが改善します</p><div id="townList"></div></div>
+
+<div class="panel" id="pOffice"><button class="close" data-c>✕</button>
+  <h2>地下オフィス</h2><p class="sub" id="oInfo"></p><div id="officeGrid"></div></div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const cvs=$("#field"), ctx=cvs.getContext("2d");
+let W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+  cvs.width=W*DPR; cvs.height=H*DPR; cvs.style.width=W+"px"; cvs.style.height=H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener("resize",resize); resize();
+
+/* ---------- データ ---------- */
+const SP=[
+ {n:"サラリーマン", r:.60, c:.06, skin:"#e8b98f", hair:"#3a2a1e", tie:"#2b4a7a", st:"#3a2a1e"},
+ {n:"ヒゲ課長",     r:.50, c:.12, skin:"#dcae86", hair:"#241a12", tie:"#7a2b2b", beard:1},
+ {n:"寝不足",       r:.65, c:.05, skin:"#e3b492", hair:"#2b2119", tie:"#4a4a4a", bags:1},
+ {n:"作業着",       r:.55, c:.10, skin:"#d9a878", hair:"#1e1a16", tie:"#c07a1e", hat:1},
+ {n:"パチンコ帰り", r:.45, c:.20, skin:"#e0b08a", hair:"#2e2118", tie:"#8a2f6a", bag:1},
+ {n:"取引先",       r:.42, c:.26, skin:"#e9c39c", hair:"#40301f", tie:"#1e6b5a", glasses:1},
+ {n:"営業部長",     r:.38, c:.34, skin:"#d7a67e", hair:"#2a2a2a", tie:"#5a1f1f", glasses:1, beard:1},
+ {n:"定年間際",     r:.34, c:.44, skin:"#cf9f78", hair:"#8a8a86", tie:"#3d5a2b"},
+ {n:"元ラガー",     r:.30, c:.55, skin:"#c98d63", hair:"#191410", tie:"#7a4a1e", beard:1},
+ {n:"役員",         r:.26, c:.72, skin:"#e2bb95", hair:"#6f6a63", tie:"#8a1f3a", glasses:1},
+ {n:"社長",         r:.22, c:.95, skin:"#e5c0a0", hair:"#a8a49c", tie:"#b8860b", glasses:1, hat:1},
+ {n:"会長",         r:.18, c:1.25, skin:"#d8b193", hair:"#cfcbc3", tie:"#6b1f6b", beard:1},
+ {n:"伝説の部長",   r:.14, c:1.7, skin:"#efd0b0", hair:"#e8e4dc", tie:"#d4af37", glasses:1, hat:1},
+ {n:"深夜残業",     r:.60, c:.08, skin:"#c9b0a0", hair:"#241d18", tie:"#2b2b4a", bags:1},
+ {n:"出張帰り",     r:.48, c:.16, skin:"#dcae86", hair:"#33251a", tie:"#3a5a7a", bag:1},
+ {n:"中途採用",     r:.52, c:.14, skin:"#e8b98f", hair:"#2b2018", tie:"#4a6b2b", glasses:1},
+ {n:"経理",         r:.44, c:.22, skin:"#e3b492", hair:"#1f1913", tie:"#5a5a2b", glasses:1},
+ {n:"現場監督",     r:.36, c:.40, skin:"#c98d63", hair:"#171310", tie:"#c07a1e", hat:1, beard:1},
+ {n:"謎の重役",     r:.12, c:2.2, skin:"#e9d4c0", hair:"#4a4a4a", tie:"#2b1f4a", glasses:1, beard:1, hat:1},
+ {n:"オジモン王",   r:.06, c:4.0, skin:"#f2ddc0", hair:"#d4af37", tie:"#8b0000", glasses:1, beard:1, hat:1, king:1}
+];
+const BLD=[
+ {k:"spawn", n:"草刈り機", d:"オジモンの出現が早くなる", base:40},
+ {k:"cap",   n:"事務机",   d:"オフィスの収容人数が増える", base:80},
+ {k:"coffee",n:"コーヒー", d:"産出量が増える", base:120},
+ {k:"sign",  n:"求人看板", d:"レアなオジモンが来やすくなる", base:200}
+];
+
+const S={coins:0, office:[], zukan:{}, b:{spawn:0,cap:0,coffee:0,sign:0}, last:Date.now(), playing:true};
+
+/* ---------- ユーティリティ ---------- */
+function fmt(n){
+  n=Math.floor(n);
+  if(n>=1e8) return (n/1e8).toFixed(2)+"億";
+  if(n>=1e4) return (n/1e4).toFixed(1)+"万";
+  return n.toLocaleString("ja-JP");
+}
+function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("on");
+  clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove("on"),1400); }
+let ac;
+function blip(f=600,d=.08,type="sine"){
+  try{ ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type=type; o.frequency.value=f; o.connect(g); g.connect(ac.destination);
+    g.gain.value=.05; o.start(); g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);
+    o.stop(ac.currentTime+d+.02);
+  }catch(e){}
+}
+const cap=()=>4+S.b.cap*4;
+const rate=()=>S.office.reduce((a,i)=>a+SP[i.i].c,0)*(1+S.b.coffee*0.28);
+const spawnGap=()=>Math.max(0.55,3.4-S.b.spawn*0.22);
+const townLv=()=>1+Math.floor((S.b.spawn+S.b.cap+S.b.coffee+S.b.sign)/2);
+
+/* ---------- 描画：オジモン ---------- */
+function drawOji(g,x,y,r,i,t){
+  const s=SP[i], bob=Math.sin(t*3+x)*r*0.06;
+  g.save(); g.translate(x,y+bob);
+  // 影
+  g.fillStyle="#00000022"; g.beginPath(); g.ellipse(0,r*1.05,r*0.8,r*0.22,0,0,7); g.fill();
+  // 体（スーツ）
+  g.fillStyle="#2f3a4a"; g.beginPath();
+  g.moveTo(-r*.85,r*1.05); g.quadraticCurveTo(-r*.7,r*.35,0,r*.28);
+  g.quadraticCurveTo(r*.7,r*.35,r*.85,r*1.05); g.closePath(); g.fill();
+  // ワイシャツ
+  g.fillStyle="#f4f2ea"; g.beginPath();
+  g.moveTo(-r*.2,r*.34); g.lineTo(0,r*.95); g.lineTo(r*.2,r*.34); g.closePath(); g.fill();
+  // ネクタイ
+  g.fillStyle=s.tie; g.beginPath();
+  g.moveTo(-r*.09,r*.4); g.lineTo(r*.09,r*.4); g.lineTo(0,r*.86); g.closePath(); g.fill();
+  // 頭
+  g.fillStyle=s.skin; g.beginPath(); g.arc(0,0,r*.78,0,7); g.fill();
+  // 耳
+  g.beginPath(); g.arc(-r*.78,-r*.05,r*.15,0,7); g.arc(r*.78,-r*.05,r*.15,0,7); g.fill();
+  // 髪
+  g.fillStyle=s.hair;
+  if(s.king){ // 王冠
+    g.beginPath(); g.moveTo(-r*.55,-r*.72); g.lineTo(-r*.3,-r*1.02); g.lineTo(-r*.1,-r*.74);
+    g.lineTo(r*.1,-r*1.06); g.lineTo(r*.3,-r*.74); g.lineTo(r*.55,-r*1.0); g.lineTo(r*.5,-r*.55);
+    g.lineTo(-r*.5,-r*.55); g.closePath(); g.fill();
+  } else {
+    g.beginPath(); g.arc(0,-r*.16,r*.79,Math.PI*1.02,Math.PI*1.98); g.fill();
+  }
+  if(s.hat){ g.fillStyle="#3f4a38"; g.beginPath();
+    g.ellipse(0,-r*.62,r*.86,r*.16,0,0,7); g.fill();
+    g.fillRect(-r*.5,-r*1.0,r,r*.42); }
+  // 目（疲れ目）
+  g.strokeStyle="#2b2b2b"; g.lineWidth=r*.075; g.lineCap="round";
+  g.beginPath(); g.moveTo(-r*.34,-r*.06); g.lineTo(-r*.13,-r*.02);
+  g.moveTo(r*.13,-r*.02); g.lineTo(r*.34,-r*.06); g.stroke();
+  // クマ
+  if(s.bags){ g.strokeStyle="#8a6a7a"; g.lineWidth=r*.05;
+    g.beginPath(); g.moveTo(-r*.36,r*.1); g.quadraticCurveTo(-r*.23,r*.2,-r*.1,r*.1);
+    g.moveTo(r*.1,r*.1); g.quadraticCurveTo(r*.23,r*.2,r*.36,r*.1); g.stroke(); }
+  // メガネ
+  if(s.glasses){ g.strokeStyle="#1f1f1f"; g.lineWidth=r*.06;
+    g.beginPath(); g.arc(-r*.26,-r*.02,r*.19,0,7); g.arc(r*.26,-r*.02,r*.19,0,7); g.stroke();
+    g.beginPath(); g.moveTo(-r*.07,-r*.02); g.lineTo(r*.07,-r*.02); g.stroke(); }
+  // 口
+  g.strokeStyle="#8a4a3a"; g.lineWidth=r*.06;
+  g.beginPath(); g.moveTo(-r*.14,r*.34); g.quadraticCurveTo(0,r*.44,r*.14,r*.34); g.stroke();
+  // ヒゲ
+  if(s.beard){ g.fillStyle="#3a2c22aa";
+    for(let k=0;k<14;k++){ const a=Math.PI*0.15+Math.random()*0.001+k*0.045;
+      g.beginPath(); g.arc(Math.cos(Math.PI-a*3)*r*.42, r*.42+Math.sin(a)*r*.1, r*.035,0,7); g.fill(); } }
+  // カバン
+  if(s.bag){ g.fillStyle="#4a3a28"; g.fillRect(r*.55,r*.45,r*.4,r*.34); }
+  g.restore();
+}
+
+/* ---------- 実体 ---------- */
+let monsters=[], balls=[], parts=[], spawnT=1.2, t=0, dirty=true;
+function spawn(){
+  if(monsters.length>=14) return;
+  const w=SP.map(s=>Math.pow(1/s.r,1.6)*(1+S.b.sign*0.06));
+  let tot=w.reduce((a,b)=>a+b,0), x=Math.random()*tot, idx=0;
+  for(let i=0;i<w.length;i++){ x-=w[i]; if(x<=0){ idx=i; break; } }
+  monsters.push({i:idx,x:40+Math.random()*(W-80),y:150+Math.random()*(H-330),
+    vx:(Math.random()<.5?-1:1)*(12+Math.random()*22), r:20+Math.random()*9, ph:Math.random()*9});
+}
+
+function tick(dt){
+  t+=dt;
+  S.coins+=rate()*dt;
+  spawnT-=dt;
+  if(spawnT<=0){ spawn(); spawnT=spawnGap()*(0.7+Math.random()*0.7); }
+  for(const m of monsters){
+    m.x+=m.vx*dt;
+    if(m.x<40||m.x>W-40) m.vx*=-1;
+    m.y+=Math.sin(t*1.4+m.ph)*8*dt;
+  }
+  for(let k=balls.length-1;k>=0;k--){
+    const b=balls[k], m=monsters[b.tgt];
+    if(!m||m.dead){ balls.splice(k,1); continue; }
+    const dx=m.x-b.x, dy=m.y-b.y, d=Math.hypot(dx,dy);
+    if(d<18){ resolve(b,m); balls.splice(k,1); continue; }
+    b.x+=dx/d*760*dt; b.y+=dy/d*760*dt; b.spin+=dt*14;
+  }
+  for(let k=parts.length-1;k>=0;k--){ const p=parts[k];
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=420*dt; p.life-=dt;
+    if(p.life<=0) parts.splice(k,1); }
+}
+
+function resolve(b,m){
+  const chance=Math.min(.95, SP[m.i].r*(1+S.b.sign*0.055));
+  if(Math.random()<chance){
+    if(S.office.length>=cap()){ toast("オフィスがいっぱい"); return; }
+    m.dead=true;
+    S.office.push({i:m.i});
+    if(!S.zukan[m.i]){ S.zukan[m.i]=1; toast("新種！図鑑に登録"); blip(1100,.12,"square"); }
+    else toast(SP[m.i].n+"を捕獲！");
+    blip(760,.09);
+    for(let k=0;k<10;k++) parts.push({x:m.x,y:m.y,vx:(Math.random()-.5)*230,vy:-Math.random()*230,life:.5+Math.random()*.3,c:"#ffe680"});
+    dirty=true;
+  } else {
+    blip(240,.1,"triangle");
+    for(let k=0;k<6;k++) parts.push({x:m.x,y:m.y,vx:(Math.random()-.5)*160,vy:-Math.random()*140,life:.35,c:"#ffffff"});
+    m.vx*=1.8; m.r*=0.94;
+  }
+}
+
+function render(){
+  // 空
+  const sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,"#a8dcf0"); sky.addColorStop(.28,"#cdeaa8"); sky.addColorStop(1,"#6bb845");
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,H);
+  // 草
+  ctx.strokeStyle="#5aa838"; ctx.lineWidth=2;
+  for(let i=0;i<70;i++){
+    const x=(i*97)%W, y=150+((i*53)%(H-280));
+    ctx.beginPath(); ctx.moveTo(x,y); ctx.quadraticCurveTo(x+3,y-9,x+8,y-13); ctx.stroke();
+  }
+  // 建物シルエット
+  ctx.fillStyle="#00000018";
+  const lv=townLv();
+  for(let i=0;i<Math.min(lv,14);i++){
+    const w=26+((i*37)%30), h=30+((i*61)%70);
+    ctx.fillRect((i*71)%(W-40), H-190-h, w, h);
+  }
+  for(const m of monsters) drawOji(ctx,m.x,m.y,m.r,m.i,t);
+  // ボール
+  for(const b of balls){
+    ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(b.spin);
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(0,0,9,0,7); ctx.fill();
+    ctx.fillStyle="#d0342c"; ctx.beginPath(); ctx.arc(0,0,9,Math.PI,0); ctx.fill();
+    ctx.fillStyle="#222"; ctx.fillRect(-9,-1.4,18,2.8);
+    ctx.beginPath(); ctx.arc(0,0,3.2,0,7); ctx.fill();
+    ctx.restore();
+  }
+  for(const p of parts){ ctx.globalAlpha=Math.max(0,p.life*1.8); ctx.fillStyle=p.c;
+    ctx.beginPath(); ctx.arc(p.x,p.y,3,0,7); ctx.fill(); }
+  ctx.globalAlpha=1;
+  $("#hCoin").textContent="💰 "+fmt(S.coins);
+  $("#hRate").textContent="📈 "+rate().toFixed(1)+"/秒";
+  $("#hLv").textContent="🏙 Lv."+townLv();
+}
+
+/* ---------- 入力 ---------- */
+cvs.addEventListener("pointerdown",e=>{
+  const x=e.clientX, y=e.clientY;
+  let best=-1, bd=1e9;
+  monsters.forEach((m,k)=>{ const d=Math.hypot(m.x-x,m.y-y); if(d<60&&d<bd){ bd=d; best=k; } });
+  if(best<0) return;
+  if(S.office.length>=cap()){ toast("オフィスがいっぱい"); return; }
+  balls.push({x:W/2,y:H-140,tgt:best,spin:0});
+  blip(520,.06);
+});
+
+/* ---------- パネル ---------- */
+function openP(id){ document.querySelectorAll(".panel").forEach(p=>p.classList.remove("on"));
+  $(id).classList.add("on"); }
+document.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>b.closest(".panel").classList.remove("on"));
+$("#bZukan").onclick=()=>{ buildZukan(); openP("#pZukan"); };
+$("#bTown").onclick=()=>{ buildTown(); openP("#pTown"); };
+$("#bOffice").onclick=()=>{ buildOffice(); openP("#pOffice"); };
+
+function buildZukan(){
+  const got=Object.keys(S.zukan).length;
+  $("#zCount").textContent=`捕獲 ${got} / ${SP.length} 種`;
+  const box=$("#zukan"); box.innerHTML="";
+  SP.forEach((s,i)=>{
+    const d=document.createElement("div");
+    if(S.zukan[i]){
+      d.className="zcell";
+      const c=document.createElement("canvas"); c.width=64; c.height=64;
+      const g=c.getContext("2d"); const oc=ctx; // 使い回し
+      const tmp=document.createElement("canvas"); tmp.width=64; tmp.height=64;
+      drawOji(tmp.getContext("2d"),32,40,20,i,0);
+      c.getContext("2d").drawImage(tmp,0,0);
+      d.appendChild(c);
+      d.insertAdjacentHTML("beforeend",`<span>${s.n}</span>`);
+    } else { d.className="zcell lock"; d.textContent="？"; }
+    box.appendChild(d);
+  });
+}
+function buildTown(){
+  const box=$("#townList"); box.innerHTML="";
+  BLD.forEach(b=>{
+    const lv=S.b[b.k], cost=Math.floor(b.base*Math.pow(1.62,lv));
+    const r=document.createElement("div"); r.className="row";
+    r.innerHTML=`<div class="t">${b.n} <span class="d">Lv.${lv}</span><div class="d">${b.d}</div></div>`;
+    const btn=document.createElement("button");
+    btn.textContent=fmt(cost); btn.disabled=S.coins<cost;
+    btn.onclick=()=>{ if(S.coins<cost) return;
+      S.coins-=cost; S.b[b.k]++; blip(880,.09,"square"); buildTown(); dirty=true; };
+    r.appendChild(btn); box.appendChild(r);
+  });
+}
+function buildOffice(){
+  const c=cap();
+  $("#oInfo").textContent=`収容 ${S.office.length} / ${c} 人 ・ 産出 ${rate().toFixed(1)} コイン/秒`;
+  const box=$("#officeGrid"); box.innerHTML="";
+  for(let i=0;i<c;i++){
+    const d=document.createElement("div"); d.className="wcell";
+    const w=S.office[i];
+    if(w){
+      const tmp=document.createElement("canvas"); tmp.width=64; tmp.height=64;
+      drawOji(tmp.getContext("2d"),32,40,20,w.i,0);
+      tmp.style.width="100%"; d.appendChild(tmp);
+    } else d.textContent="空き";
+    box.appendChild(d);
+  }
+}
+
+/* ---------- 保存 ---------- */
+function save(){ S.last=Date.now(); localStorage.setItem("ojimon",JSON.stringify(S)); }
+setInterval(save,5000);
+addEventListener("visibilitychange",()=>{ if(document.hidden) save(); });
+addEventListener("pagehide",save);
+function load(){
+  try{
+    const raw=localStorage.getItem("ojimon"); if(!raw) return;
+    const o=JSON.parse(raw); Object.assign(S,o);
+    const off=Math.min((Date.now()-(o.last||Date.now()))/1000, 8*3600);
+    if(off>30){ const gain=rate()*off;
+      if(gain>0){ S.coins+=gain; setTimeout(()=>toast(`不在中に ${fmt(gain)} コイン稼ぎました`),400); } }
+  }catch(e){}
+}
+
+/* ---------- 起動 ---------- */
+load();
+let lastT=performance.now();
+function loop(now){
+  const dt=Math.min((now-lastT)/1000,.25); lastT=now;
+  tick(dt); render(); requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+setTimeout(()=>toast("草原のオジモンをタップして捕まえろ"),600);
+</script>
+</body>
+</html>
