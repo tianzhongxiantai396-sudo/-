@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101725">
+<title>満員電車サバイバー</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1320;color:#eaf0f8;
+ font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+canvas{position:fixed;inset:0;display:block;touch-action:none}
+#hud{position:fixed;top:0;left:0;right:0;z-index:5;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 0;pointer-events:none}
+#hpwrap{height:12px;border-radius:7px;background:#00000066;overflow:hidden;border:1px solid #ffffff2e}
+#hp{height:100%;width:100%;background:linear-gradient(90deg,#ff5d5d,#ffb057);transition:width .12s}
+#meta{display:flex;gap:10px;justify-content:space-between;font-size:12px;font-weight:700;margin-top:7px;
+ text-shadow:0 1px 3px #000a}
+#xpwrap{height:5px;border-radius:4px;background:#00000066;margin-top:6px;overflow:hidden}
+#xp{height:100%;width:0;background:#5ad1ff}
+.screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ gap:14px;text-align:center;padding:24px;background:#0b1120ee;backdrop-filter:blur(3px)}
+.screen.hide{display:none}
+.screen h1{font-size:25px;margin:0;letter-spacing:.04em}
+.screen p{margin:0;font-size:13px;line-height:1.7;color:#9fb0c8;max-width:330px}
+.screen button{border:0;border-radius:14px;padding:15px 34px;font-size:15px;font-weight:800;
+ background:#2f7fff;color:#fff;box-shadow:0 4px 0 #1b4ba8}
+.screen button:active{transform:translateY(2px);box-shadow:none}
+#cards{display:flex;flex-direction:column;gap:10px;width:100%;max-width:340px}
+.card{background:#17233a;border:1px solid #ffffff22;border-radius:14px;padding:14px 16px;text-align:left}
+.card b{display:block;font-size:14px;color:#9fe0ff}
+.card span{font-size:12px;color:#a8b8cd}
+.card:active{background:#20304f}
+#toast{position:fixed;left:50%;top:44%;transform:translateX(-50%);z-index:9;font-size:16px;font-weight:800;
+ padding:10px 20px;border-radius:12px;background:#000000aa;opacity:0;transition:.25s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+
+<div id="hud">
+  <div id="hpwrap"><div id="hp"></div></div>
+  <div id="meta"><span id="mTime">0:00</span><span id="mLv">Lv.1</span><span id="mKill">0体</span></div>
+  <div id="xpwrap"><div id="xp"></div></div>
+</div>
+
+<div class="screen" id="title">
+  <h1>満員電車サバイバー</h1>
+  <p>終電の車内で押し寄せる通勤魔物から3分間生き延びろ。<br>ドラッグで移動、攻撃は自動。レベルアップで強化を選べ。</p>
+  <button id="bStart">乗車する</button>
+  <p style="font-size:11px">ベスト記録: <span id="best">-</span></p>
+</div>
+
+<div class="screen hide" id="levelup">
+  <h1>レベルアップ</h1>
+  <p>強化をひとつ選べ</p>
+  <div id="cards"></div>
+</div>
+
+<div class="screen hide" id="over">
+  <h1 id="oTitle">降車</h1>
+  <p id="oText"></p>
+  <button id="bRetry">もう一度</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const cvs=$("#field"), ctx=cvs.getContext("2d");
+let W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+  cvs.width=W*DPR; cvs.height=H*DPR; cvs.style.width=W+"px"; cvs.style.height=H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener("resize",resize); resize();
+
+const DUR=180;
+const S={};
+function reset(){
+  S.run=true; S.over=false; S.t=0; S.kills=0; S.lvl=1; S.xp=0; S.next=5;
+  S.maxHp=100; S.hp=100; S.spd=205; S.dmg=12; S.cd=.72; S.range=72; S.magnet=58;
+  S.pierce=0; S.orbs=0; S.inv=0; S.atkT=0; S.spawnT=.6; S.shake=0; S.pick=false;
+  S.p={x:W/2,y:H/2,r:16,face:0};
+  S.en=[]; S.gems=[]; S.parts=[]; S.orbsA=[];
+  for(let i=0;i<S.orbs;i++) S.orbsA.push(i/S.orbs*Math.PI*2);
+  $("#hp").style.width="100%"; $("#mTime").textContent="0:00"; $("#mLv").textContent="Lv.1"; $("#mKill").textContent="0体";
+}
+const pick=a=>a[(Math.random()*a.length)|0];
+let ac;
+function blip(f=600,d=.07,ty="sine",v=.05){
+  try{ ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type=ty; o
